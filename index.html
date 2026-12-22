@@ -1,0 +1,140 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>ClassRescue 🚑</title>
+<style>
+body{margin:0;min-height:100vh;font-family:system-ui,sans-serif;color:#fff;background:linear-gradient(135deg,#29115c,#b4236e 55%,#f0782f) fixed}
+main{max-width:900px;margin:auto;padding:18px}h1{margin:0;font-size:clamp(2.2rem,9vw,4rem)}
+.glass{background:#ffffff22;border-radius:18px;padding:14px;margin:12px 0}
+progress{width:100%;accent-color:#ffe66d}
+input{box-sizing:border-box;width:100%;padding:14px;border:0;border-radius:12px;font-size:1.05rem}
+button{border:0;border-radius:99px;padding:10px 16px;margin:6px 4px 0 0;font-weight:700;background:#ffe66d;color:#29115c;cursor:pointer}
+button:disabled{opacity:.6}
+.board{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.card{background:#fff;color:#22123f;border-radius:14px;padding:12px;margin:8px 0;animation:pop .5s}
+.card small{display:block}.changed{background:#b9ffd2}.failed{background:#ffc2c2}
+pre{white-space:pre-wrap;font:inherit}
+.confetti{position:fixed;top:-20px;font-size:24px;animation:fall 2.5s linear forwards;pointer-events:none}
+@keyframes pop{from{transform:scale(.7);opacity:0}}@keyframes fall{to{transform:translateY(110vh) rotate(720deg)}}
+</style></head><body><main>
+<h1>🚑 ClassRescue</h1><p>The timetable ambulance: no class left behind.</p>
+<div class="glass"><b id="score"></b><progress id="bar" max="3" value="0"></progress></div>
+<div class="glass"><input id="msg" aria-label="What went wrong?" placeholder="What went wrong? e.g. Patil sir is on leave after 11">
+<button id="go">🚨 Rescue</button><div id="examples"></div><p id="info" role="status"></p></div>
+<button id="t0">📅 Timetable</button><button id="t1">🧠 Why</button><button id="t2">📣 Notice</button><button id="reset">↺ Reset day</button>
+<div id="view"></div>
+</main><script>
+const SLOTS=[10,11,12];
+const label=h=>({10:'10–11',11:'11–12',12:'12–1'}[h]);
+const START=[
+ {id:1,time:10,cls:'SY-A',subject:'DSA',faculty:'Patil',room:'301'},
+ {id:2,time:11,cls:'SY-A',subject:'DBMS Lab',faculty:'Kulkarni',room:'Lab 2',lab:true},
+ {id:3,time:11,cls:'SY-B',subject:'DSA',faculty:'Patil',room:'302'},
+ {id:4,time:12,cls:'SY-B',subject:'Maths',faculty:'Joshi',room:'302'}];
+const TEACHERS=['Patil','Kulkarni','Joshi','Deshmukh'];
+const ROOMS=['301','302','303','Lab 1','Lab 2'];
+const FREE={Joshi:[10,12],Deshmukh:[11,13],Kulkarni:[12,13],'303':[10,13],'Lab 1':[12,13]};
+const isFree=(n,h)=>FREE[n]&&h>=FREE[n][0]&&h<FREE[n][1];
+const out=(n,h,d)=>d.some(x=>x.name===n&&h>=x.from&&h<x.to);
+
+function clashes(tt){
+  const bad=[];
+  tt.forEach((a,i)=>tt.slice(i+1).forEach(b=>{
+    if(a.time!==b.time)return;
+    ['faculty','cls','room'].forEach(k=>{if(a[k]===b[k])bad.push(`${a[k]} is double-booked at ${label(a.time)}`)});
+  }));
+  return bad;
+}
+
+function options(c,tt,dis){
+  const others=tt.filter(x=>x.id!==c.id), res=[];
+  for(const h of [c.time,...SLOTS.filter(s=>s>c.time)]){
+    if(others.some(x=>x.time===h&&x.cls===c.cls))continue;
+    const same=h===c.time;
+    const ok=(n,k,old)=>!out(n,h,dis)&&!others.some(x=>x.time===h&&x[k]===n)&&((same&&n===old)||isFree(n,h));
+    const t=[c.faculty,...TEACHERS.filter(n=>n!==c.faculty)].find(n=>ok(n,'faculty',c.faculty));
+    const r=[c.room,...ROOMS.filter(n=>n!==c.room)].find(n=>n.startsWith('Lab')===!!c.lab&&ok(n,'room',c.room));
+    if(t&&r)res.push({...c,time:h,faculty:t,room:r});
+  }
+  return res;
+}
+
+function rescue(tt,dis){
+  const hit=tt.filter(c=>out(c.faculty,c.time,dis)||out(c.room,c.time,dis));
+  let best={score:-1};
+  (function search(i,cur,picks,score){
+    if(i===hit.length){if(score>best.score)best={score,cur,picks};return;}
+    const c=hit[i];
+    for(const o of options(c,cur,dis))
+      search(i+1,cur.map(x=>x.id===c.id?o:x),[...picks,[c,o]],score+100-(o.time!==c.time?10:0));
+    search(i+1,cur,[...picks,[c,null]],score);
+  })(0,tt,[],0);
+
+  const results=best.picks.map(([old,n])=>{
+    const who=`${old.cls} ${old.subject} (${label(old.time)})`;
+    if(!n)return{id:old.id,ok:false,text:`No solution for ${who}: no suitable teacher and room are free together.`,
+      notice:`Notice: ${who} cannot be held as scheduled. Please wait for an update from the coordinator.`};
+    const why=[];
+    if(n.time!==old.time)why.push(`moved to ${label(n.time)}, when the class, teacher and room are all free`);
+    if(n.faculty!==old.faculty)why.push(`${n.faculty} is free in this period and has no other class`);
+    if(n.room!==old.room)why.push(`${n.room} is a free ${n.lab?'lab':'classroom'}`);
+    return{id:old.id,ok:true,text:`${who}: ${why.join('; ')}.`,
+      notice:`Notice: ${old.cls} ${old.subject} today is at ${label(n.time)} with ${n.faculty} in ${n.room}.`};
+  });
+  const failed=results.filter(r=>!r.ok).map(r=>r.id);
+  return{timetable:best.cur.map(c=>({...c,failed:failed.includes(c.id)})),results};
+}
+
+const $=id=>document.getElementById(id);
+const fresh=()=>({tt:START,dis:[],res:[],xp:0,step:0});
+let S=fresh(),tab=0;
+try{S=JSON.parse(localStorage.getItem('rescue'))||S}catch(e){}
+const notice=()=>S.res.map(r=>r.notice).join('\n');
+const esc=s=>s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+function draw(){
+  try{localStorage.setItem('rescue',JSON.stringify(S))}catch(e){}
+  $('bar').value=S.step;
+  const bad=clashes(S.tt);
+  $('score').textContent=`⭐ ${S.xp} XP · Mission ${S.step}/3: ${['Report a problem','Check why','Share the notice','Complete 🏆'][S.step]} · ${bad.length?'⚠️ '+bad.join(', '):'✅ 0 clashes'}`;
+  $('t1').disabled=S.step<1;$('t2').disabled=S.step<2;
+  if(tab===0)$('view').innerHTML='<div class="board">'+SLOTS.map(h=>`<div class="glass"><h3>${label(h)}</h3>`+S.tt.filter(c=>c.time===h).map(c=>{
+    const o=START.find(x=>x.id===c.id),changed=o.time!==c.time||o.faculty!==c.faculty||o.room!==c.room;
+    return `<div class="card ${c.failed?'failed':changed?'changed':''}"><b>${c.cls} ${c.subject}</b><br>👩‍🏫 ${c.faculty} · 🚪 ${c.room}${changed?`<small>🔁 Was ${o.faculty}, ${o.room}, ${label(o.time)}</small>`:''}${c.failed?'<small>❌ Not fixed</small>':''}</div>`;
+  }).join('')+'</div>').join('')+'</div>';
+  if(tab===1)$('view').innerHTML=S.res.map(r=>`<div class="card">${r.ok?'✅':'❌'} ${r.text}</div>`).join('')||'<p>No classes were affected.</p>';
+  if(tab===2)$('view').innerHTML=`<div class="card"><pre>${esc(notice())||'No notice needed.'}</pre><button onclick="copyIt()">📋 Copy</button><button onclick="share()">💬 WhatsApp</button></div>`;
+}
+function party(){for(let i=0;i<30;i++){const c=document.createElement('span');c.className='confetti';c.textContent=['🎉','✨','🎊'][i%3];c.style.left=Math.random()*95+'vw';c.style.animationDelay=Math.random()+'s';document.body.append(c);setTimeout(()=>c.remove(),3800)}}
+function finish(){if(S.step===2){S.step=3;S.xp+=50;party();draw()}}
+function copyIt(){navigator.clipboard.writeText(notice()).then(()=>{$('info').textContent='Copied!';finish()})}
+function share(){window.open('https://wa.me/?text='+encodeURIComponent(notice()));finish()}
+
+async function go(){
+  const message=$('msg').value.trim();if(!message||$('go').disabled)return;
+  $('go').disabled=true;
+  const fun=['🚑 Ambulance on the way…','🔍 Hunting for free teachers…','🧪 Checking the labs…'];
+  let i=0;$('info').textContent=fun[0];const spin=setInterval(()=>$('info').textContent=fun[++i%3],900);
+  try{
+    const r=await fetch('/.netlify/functions/chat',{method:'POST',body:JSON.stringify({message})});
+    const d=await r.json();
+    clearInterval(spin);
+    if(d.question)$('info').textContent='🤔 '+d.question;
+    else if(!r.ok||!d.disruptions)$('info').textContent=d.error||'Something went wrong. Try again.';
+    else{
+      S.dis=S.dis.concat(d.disruptions);
+      const out=rescue(S.tt,S.dis),fixed=out.results.filter(x=>x.ok).length;
+      S.tt=out.timetable;S.res=out.results;S.step=1;S.xp+=fixed*100;tab=0;$('msg').value='';
+      $('info').textContent=`${out.results.length} class(es) affected, ${fixed} fixed.`;
+      if(fixed)party();
+    }
+  }catch(e){clearInterval(spin);$('info').textContent='Could not reach the server. Try again.'}
+  $('go').disabled=false;draw();
+}
+['Patil sir is on leave after 11','Joshi sir is also on leave after 11','Lab 2 PCs are down today'].forEach(t=>{
+  const b=document.createElement('button');b.textContent=t;b.onclick=()=>{$('msg').value=t;go()};$('examples').append(b)});
+$('go').onclick=go;$('msg').onkeydown=e=>{if(e.key==='Enter')go()};
+$('t0').onclick=()=>{tab=0;draw()};
+$('t1').onclick=()=>{tab=1;if(S.step===1){S.step=2;S.xp+=25}draw()};
+$('t2').onclick=()=>{tab=2;draw()};
+$('reset').onclick=()=>{S=fresh();tab=0;$('info').textContent='';draw()};
+draw();
+</script></body></html>
