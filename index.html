@@ -15,6 +15,174 @@ input{box-sizing:border-box;width:100%;padding:14px;font-size:1.05rem;border:2px
 .wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;background:#fff;text-align:center}td,th{border:1px solid #d5dde8;padding:9px}
 .f{background:#e3f6ea}.u{background:#e3ecfb}.o{background:#fdeaea}pre{white-space:pre-wrap;font:inherit}
 @media print{.tabs,.nav,#report,button{display:none!important}}
+  <!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ClassRescue</title>
+<style>
+:root{--bg:#f3f6f4;--card:#fff;--ink:#14261f;--board:#173d30;--chalk:#ffd75e;--ok:#14804a;--bad:#c0392b;--line:#d5dfda}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1713;--card:#17241e;--ink:#e8f0ec;--line:#2c3d35;--ok:#4cc98a;--bad:#ff8272}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif;padding-bottom:90px}
+header{background:var(--board);color:#fff;padding:16px;border-bottom:5px solid var(--chalk)}
+h1{margin:0;font-size:28px}h2{font-size:18px;margin:20px 0 8px}
+main{max-width:760px;margin:auto;padding:12px}
+input{width:100%;padding:13px;font:inherit;border:2px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}
+button,.btn{font:inherit;font-size:14px;padding:9px 12px;margin:8px 6px 0 0;border:0;border-radius:8px;background:var(--board);color:#fff;text-decoration:none;display:inline-block}
+button.chip{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.box{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px}
+.changed{border-left:6px solid var(--ok)}.failed{border-left:6px solid var(--bad)}
+.time{font-weight:700;margin-top:12px}small{display:block;opacity:.8}s{opacity:.6}
+pre{white-space:pre-wrap;font:inherit;margin:0}
+</style></head><body>
+<header><h1>ClassRescue</h1>Say what went wrong. Get a clash-free timetable.</header>
+<main>
+<input id="msg" placeholder="What went wrong?">
+<button onclick="run()">Rescue timetable</button><button onclick="speak()">🎤 Speak</button><button onclick="undo()">Undo</button><button onclick="reset()">Reset day</button>
+<div id="chips"></div>
+<div id="status" class="box" style="margin-top:10px" aria-live="polite">Ready.</div>
+<div id="safety" class="box"></div>
+<h2>Today's timetable</h2><div id="table"></div>
+<h2>Student notice</h2><div class="box"><pre id="notice">No changes yet.</pre></div>
+<button onclick="navigator.clipboard.writeText($('notice').textContent)">Copy</button><a class="btn" id="wa" target="_blank" rel="noopener">Send on WhatsApp</a>
+<details style="margin-top:18px"><summary>AI settings</summary><p>Paste a Gemini API key. It stays in this browser. Without it, offline rules read the message.</p><input id="key" type="password" placeholder="Gemini API key"></details>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const SLOT={10:'10–11',11:'11–12',12:'12–1'};
+const TEACHERS={Joshi:[10,11],Deshmukh:[11,12],Kulkarni:[12],Patil:[]};
+const ROOMS={'303':[10,11,12],'Lab 1':[12],'301':[],'302':[],'Lab 2':[]};
+const START=[['SY-A','DSA','Patil','301',10],['SY-A','DBMS Lab','Kulkarni','Lab 2',11],['SY-B','DSA','Patil','302',11],['SY-B','Maths','Joshi','302',12]]
+ .map(([group,subject,teacher,room,slot])=>({group,subject,teacher,room,slot}));
+let classes,down,history;
+const copy=x=>JSON.parse(JSON.stringify(x));
+const isDown=(name,slot)=>down.some(d=>d.name===name&&slot>=d.from);
+
+function options(c){
+ const out=[],lab=c.subject.includes('Lab');
+ for(const slot of [c.slot,10,11,12].filter((v,i,a)=>a.indexOf(v)===i)){
+  const same=slot===c.slot;
+  const ts=[c.teacher,...Object.keys(TEACHERS)].filter((t,i,a)=>a.indexOf(t)===i&&!isDown(t,slot)&&((same&&t===c.teacher)||TEACHERS[t].includes(slot)));
+  const rs=[c.room,...Object.keys(ROOMS)].filter((r,i,a)=>a.indexOf(r)===i&&r.startsWith('Lab')===lab&&!isDown(r,slot)&&((same&&r===c.room)||ROOMS[r].includes(slot)));
+  for(const teacher of ts)for(const room of rs)
+   out.push({teacher,room,slot,cost:(same?0:100)+(teacher!==c.teacher?10+Object.keys(TEACHERS).indexOf(teacher):0)+(room!==c.room?5:0)});
+ }
+ return out;
+}
+const clashes=(a,b)=>a.slot===b.slot&&(a.group===b.group||(!a.failed&&!b.failed&&(a.teacher===b.teacher||a.room===b.room)));
+
+function solve(){
+ const bad=classes.filter(c=>c.failed||isDown(c.teacher,c.slot)||isDown(c.room,c.slot));
+ const fixed=classes.filter(c=>!bad.includes(c));
+ let best={cost:1e9};
+ (function search(i,placed,cost){
+  if(cost>=best.cost)return;
+  if(i===bad.length){best={cost,placed};return}
+  const c=bad[i];
+  for(const o of options(c)){
+   const n={...c,...o,failed:false};
+   if(![...fixed,...placed,...bad.slice(i+1).map(x=>({...x,failed:true}))].some(x=>clashes(n,x)))search(i+1,[...placed,n],cost+o.cost);
+  }
+  search(i+1,[...placed,{...c,failed:true}],cost+1000);
+ })(0,[],0);
+ bad.forEach((c,i)=>Object.assign(c,best.placed[i]));
+ return bad;
+}
+
+function offline(text){
+ let t=text.toLowerCase();const found=[];
+ Object.keys(TEACHERS).forEach(n=>{if(t.includes(n.toLowerCase()))found.push(n)});
+ (t.match(/lab\s*[12]|\b30[123]\b/g)||[]).forEach(r=>found.push(r.startsWith('lab')?'Lab '+r.slice(-1):r));
+ t=t.replace(/lab\s*[12]|\b30[123]\b/g,'');
+ const m=t.match(/(?:after|post|from|since)\s*(\d{1,2})/)||t.match(/(\d{1,2})\s*(?:ke\s*baad|nantar|se)\b/);
+ let from=m?+m[1]:10;if(from===1)from=13;
+ if(!found.length)return{question:/sir|madam|teacher/.test(t)?'Which teacher is unavailable?':'Which teacher or room is affected?'};
+ if(/\b(till|until|before|back)\b/.test(t))return{question:'I handle "unavailable from a time onwards". From what time is it unavailable?'};
+ return{items:found.map(name=>({name,from}))};
+}
+async function understand(text){
+ const key=$('key').value.trim();
+ if(key)try{
+  const prompt=`Extract timetable disruptions. Teachers: ${Object.keys(TEACHERS)}. Rooms: ${Object.keys(ROOMS)}. Periods start 10, 11, 12; 13 is 1pm. Reply JSON only: {"items":[{"name":"exact name","from":10}]} using from=10 if no time is given, or {"question":"..."} if unclear or unrelated. Message: ${JSON.stringify(text)}`;
+  const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json'}}),signal:AbortSignal.timeout(8000)});
+  const j=JSON.parse((await r.json()).candidates[0].content.parts.map(p=>p.text||'').join(''));
+  if(j.question)return{question:j.question,by:'AI'};
+  if(j.items?.length&&j.items.every(i=>(i.name in TEACHERS||i.name in ROOMS)&&Number.isInteger(i.from)))return{...j,by:'AI'};
+ }catch(e){}
+ return{...offline(text),by:'offline rules'};
+}
+async function run(){
+ const text=$('msg').value.trim();if(!text)return;
+ $('status').textContent='Reading your message…';
+ const u=await understand(text);
+ if(u.question){$('status').textContent='❓ '+u.question+' Type it again with the name. ('+u.by+')';return}
+ history.push(copy({classes,down}));
+ const earlier=classes.map(c=>!!c.was);
+ down.push(...u.items);
+ const hit=solve();
+ $('status').textContent=`Read by ${u.by}: ${u.items.map(i=>i.name+' unavailable from '+(i.from>12?i.from-12:i.from)).join(', ')}. `+
+  (hit.length?`Affected: ${hit.map(c=>c.group+' '+c.subject+(earlier[classes.indexOf(c)]?' (earlier fix broke, redone)':'')).join(', ')}.`:'No class is affected.');
+ draw();
+}
+function why(c,o){
+ const p=[];
+ if(c.slot!==o.slot)p.push(`moved to ${SLOT[c.slot]}: no valid fix at ${SLOT[o.slot]}, and ${c.group} is free then`);
+ if(c.teacher!==o.teacher)p.push(`${c.teacher} is listed free at ${SLOT[c.slot]}`);
+ if(c.room!==o.room)p.push(`${c.room} is listed free at ${SLOT[c.slot]}`);
+ return p.join('; ');
+}
+function draw(){
+ const lines=[];
+ classes.forEach((c,i)=>{const o=START[i];c.was=c.teacher!==o.teacher||c.room!==o.room||c.slot!==o.slot;
+  if(c.failed)lines.push(`${c.group} ${c.subject} (${SLOT[c.slot]}): cannot be held as planned. Please wait for an update.`);
+  else if(c.was)lines.push(`${c.group} ${c.subject}: now ${SLOT[c.slot]}, ${c.teacher}, ${c.room}.`)});
+ $('table').innerHTML=[10,11,12].map(s=>`<div class="time">${SLOT[s]}</div>`+classes.map((c,i)=>{const o=START[i];return c.slot!==s?'':
+  `<div class="box ${c.failed?'failed':c.was?'changed':''}"><b>${c.group} ${c.subject}</b><br>${c.teacher}, ${c.room}`+
+  (c.failed?'<small>⚠️ No free teacher or suitable room. Cannot be fixed.</small>':c.was?`<small><s>${o.teacher}, ${o.room}, ${SLOT[o.slot]}</s></small><small>Why: ${why(c,o)}.</small>`:'')+'</div>'}).join('')).join('');
+ const count=k=>classes.some((a,i)=>classes.slice(i+1).some(b=>a.slot===b.slot&&!a.failed&&!b.failed&&a[k]===b[k]));
+ const labOk=classes.every(c=>c.failed||c.subject.includes('Lab')===c.room.startsWith('Lab'));
+ const n=classes.filter(c=>c.failed).length;
+ $('safety').innerHTML='<b>Safety check, done by code</b><br>'+[['teacher','Teacher'],['group','Class'],['room','Room']].map(([k,l])=>(count(k)?'❌ ':'✅ ')+l+' clashes: '+(count(k)?'found':'none')).join('<br>')+`<br>${labOk?'✅':'❌'} Labs are in labs<br>${n?'⚠️':'✅'} Unsolved classes: ${n}`;
+ $('notice').textContent=lines.length?'📢 Timetable update\n'+lines.join('\n'):'No changes yet.';
+ $('wa').href='https://wa.me/?text='+encodeURIComponent($('notice').textContent);
+}
+function reset(){classes=copy(START);down=[];history=[];$('msg').value='';$('status').textContent='Ready.';draw()}
+function undo(){const h=history.pop();if(h){({classes,down}=h);draw();$('status').textContent='Last change undone.'}}
+function speak(){const S=window.SpeechRecognition||window.webkitSpeechRecognition;if(!S){$('status').textContent='Voice input is not supported here. Type instead.';return}
+ const r=new S();r.lang='en-IN';r.onresult=e=>{$('msg').value=e.results[0][0].transcript;run()};r.start()}
+['Patil sir is on leave after 11','Joshi sir is also on leave after 11','Lab 2 PCs are down today','Rooms 302 and 303 are closed','Sir is not coming'].forEach(t=>{const b=document.createElement('button');b.className='chip';b.textContent=t;b.onclick=()=>{$('msg').value=t;run()};$('chips').append(b)});
+$('msg').onkeydown=e=>{if(e.key==='Enter')run()};
+try{$('key').value=localStorage.getItem('gk')||''}catch(e){}
+$('key').onchange=()=>{try{localStorage.setItem('gk',$('key').value)}catch(e){}};
+reset();
+</script>
+<style>
+button,.btn{transition:transform .12s}button:active,.btn:active{transform:scale(.92)}
+.step{display:none}.step.on{display:block;animation:in .3s ease}
+@keyframes in{from{opacity:0;transform:translateX(var(--from,40px))}}
+.nav{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:space-between;align-items:center;padding:8px 16px 14px;background:var(--card);border-top:1px solid var(--line)}
+.nav button{margin:0}.nav button:disabled{opacity:.35}
+@media(prefers-reduced-motion:reduce){.step.on{animation:none}}
+</style>
+<script>
+(()=>{
+ const main=document.querySelector('main'),names=['Report','Timetable','Notice'];
+ const steps=names.map(()=>Object.assign(document.createElement('div'),{className:'step'}));
+ let i=0,n=0;
+ [...main.children].forEach(e=>{if(e.id==='safety')i=1;if(e.textContent==='Student notice')i=2;steps[i].append(e)});
+ main.append(...steps);
+ const nav=Object.assign(document.createElement('div'),{className:'nav',innerHTML:'<button>◀ Back</button><b></b><button>Next ▶</button>'});
+ document.body.append(nav);
+ const[back,label,next]=nav.children;
+ function show(k){document.body.style.setProperty('--from',k<n?'-40px':'40px');n=k;
+  steps.forEach((s,j)=>s.classList.toggle('on',j===k));
+  label.textContent=(k+1)+' of 3: '+names[k];back.disabled=!k;next.disabled=k===2;scrollTo(0,0)}
+ back.onclick=()=>show(n-1);next.onclick=()=>show(n+1);
+ const old=run;run=async()=>{const before=down.length;await old();if(down.length>before)show(1)};
+ show(0);
+})();
+</script>
+</body></html>
 </style></head><body>
 <header><h1>ClassRescue</h1>Timetable Disruption Management System</header>
 <main>
